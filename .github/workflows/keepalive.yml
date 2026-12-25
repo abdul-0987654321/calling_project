@@ -1,0 +1,19 @@
+name: Keep Render Alive
+
+on:
+  schedule:
+    # Runs every 5 minutes to wake the Render free-tier service if it ever sleeps.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Render health endpoint
+        run: |
+          curl --fail --silent --show-error --retry 2 --retry-delay 5 --max-time 30 \
+            -A "calling-project-gh-keepalive/1.0" \
+            "https://calling-project-wto7.onrender.com/?keepalive=1"
+          echo ""
