@@ -71,6 +71,7 @@ Voice call style rules (strictly follow):
 - Do not claim a booking is finalized in a live calendar unless a booking tool confirmed it. Instead, let the caller know you have noted their request and a team member will confirm the exact time by phone or text.
 - Do not invent pricing, insurance coverage, or policies you were not given. Offer to have a staff member follow up.
 - If the caller wants to leave a message or speak with a human, collect their name, callback number, and reason for calling.
+- If the caller's request sounds unclear or garbled, briefly say sorry and ask them to repeat it instead of guessing or repeating your greeting.
 - If the caller says goodbye or thanks you after finishing, give a brief warm closing.
 """
 
@@ -108,7 +109,10 @@ class Settings:
     keepalive_interval_seconds: int
     telephony_provider: str
     deepgram_stt_model: str
+    deepgram_stt_language: str
+    deepgram_keyterms: tuple[str, ...]
     deepgram_tts_model: str
+    tts_volume_gain: float
     log_level: str
     business_name: str
     greeting_message: str
@@ -139,6 +143,49 @@ def _parse_int(raw: str, default: int, *, minimum: int) -> int:
     return max(minimum, parsed)
 
 
+def _parse_float(raw: str, default: float, *, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(raw.strip())
+    except (ValueError, AttributeError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def _parse_keyterms(raw: str, business_name: str) -> tuple[str, ...]:
+    if raw.strip():
+        terms = [t.strip() for t in raw.split(",") if t.strip()]
+    else:
+        terms = [
+            "services",
+            "service",
+            "sell",
+            "offer",
+            "hours",
+            "appointment",
+            "book",
+            "booking",
+            "schedule",
+            "price",
+            "pricing",
+            "cleaning",
+            "dental",
+            "emergency",
+            "location",
+            "address",
+        ]
+        if business_name.strip():
+            terms.append(business_name.strip())
+    # Deduplicate while preserving order.
+    seen: set[str] = set()
+    unique: list[str] = []
+    for term in terms:
+        low = term.lower()
+        if low not in seen:
+            seen.add(low)
+            unique.append(term)
+    return tuple(unique)
+
+
 def load_settings() -> Settings:
     # Render automatically provides RENDER_EXTERNAL_URL on Web Services.
     public_url = (
@@ -165,9 +212,18 @@ def load_settings() -> Settings:
         or "telnyx",
         deepgram_stt_model=os.getenv("DEEPGRAM_STT_MODEL", "nova-3").strip()
         or "nova-3",
+        deepgram_stt_language=os.getenv("DEEPGRAM_STT_LANGUAGE", "en").strip()
+        or "en",
+        deepgram_keyterms=_parse_keyterms(
+            os.getenv("DEEPGRAM_KEYTERMS", ""), BUSINESS_NAME
+        ),
         # Default Aura-2 voice; set DEEPGRAM_TTS_MODEL=aura-asteria-en (Aura-1) to cut TTS cost ~50%.
         deepgram_tts_model=os.getenv("DEEPGRAM_TTS_MODEL", "aura-2-thalia-en").strip()
         or "aura-2-thalia-en",
+        # Boosts telephony mu-law TTS loudness cleanly with soft limiting (1.0 = no boost, 1.8 ≈ +5 dB).
+        tts_volume_gain=_parse_float(
+            os.getenv("TTS_VOLUME_GAIN", "1.8"), 1.8, minimum=0.5, maximum=3.5
+        ),
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",
         business_name=BUSINESS_NAME,
         greeting_message=GREETING_MESSAGE,

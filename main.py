@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import threading
 import time
 import uuid
@@ -43,8 +44,63 @@ TELNYX_AUDIO_FORMAT = AudioFormat(encoding="mulaw", sample_rate=8000, channels=1
 BROWSER_INPUT_FORMAT = AudioFormat(encoding="linear16", sample_rate=16000, channels=1)
 BROWSER_OUTPUT_FORMAT = AudioFormat(encoding="linear16", sample_rate=24000, channels=1)
 
-# Max raw PCMU bytes per outbound Telnyx WebSocket frame (1600 bytes = 200ms at 8kHz).
-TELNYX_MAX_CHUNK_BYTES = 1600
+# Strict G.711 mu-law (PCMU) 8kHz telephony RTP packetization: 160 bytes = 20ms.
+# Sending larger unpaced chunks overflows Telnyx's jitter buffer and garbles audio.
+TELNYX_FRAME_BYTES = 160
+TELNYX_FRAME_INTERVAL_SEC = 0.020
+MULAW_SILENCE_BYTE = 0xFF
+
+
+def _mulaw_byte_to_linear(u_val: int) -> int:
+    """Decode one ITU-T G.711 mu-law byte (0..255) into a signed 16-bit linear sample."""
+    u_val = (~u_val) & 0xFF
+    sign = u_val & 0x80
+    exponent = (u_val >> 4) & 0x07
+    mantissa = u_val & 0x0F
+    sample = ((mantissa << 3) + 0x84) << exponent
+    sample -= 0x84
+    return -sample if sign else sample
+
+
+def _linear_to_mulaw_byte(sample: int) -> int:
+    """Encode a signed 16-bit linear sample into one ITU-T G.711 mu-law byte."""
+    bias = 0x84
+    clip = 32635
+    sign = 0x80 if sample < 0 else 0
+    if sample < 0:
+        sample = -sample
+    if sample > clip:
+        sample = clip
+    sample += bias
+    exponent = 7
+    mask = 0x4000
+    while exponent > 0 and (sample & mask) == 0:
+        exponent -= 1
+        mask >>= 1
+    mantissa = (sample >> (exponent + 3)) & 0x0F
+    return (~(sign | (exponent << 4) | mantissa)) & 0xFF
+
+
+def _build_mulaw_gain_table(gain: float) -> bytes:
+    """Precompute a 256-byte soft-limited G.711 mu-law gain lookup table."""
+    if abs(gain - 1.0) < 0.01:
+        return bytes(range(256))
+    table = bytearray(256)
+    for b in range(256):
+        linear = _mulaw_byte_to_linear(b)
+        if linear == 0:
+            table[b] = b
+            continue
+        # Soft tanh saturation keeps quiet speech louder without harsh clipping.
+        normalized = (linear / 32768.0) * gain
+        shaped = math.tanh(normalized * 1.15) / math.tanh(1.15)
+        boosted = int(round(shaped * 32635.0))
+        table[b] = _linear_to_mulaw_byte(boosted)
+    return bytes(table)
+
+
+TELNYX_MULAW_GAIN_TABLE = _build_mulaw_gain_table(settings.tts_volume_gain)
+TELNYX_LINEAR_RMS_LUT = [_mulaw_byte_to_linear(b) for b in range(256)]
 
 # Keep-alive monitor history capacity (~4 hours at 4-minute intervals).
 KEEPALIVE_HISTORY_LIMIT = 60
@@ -307,7 +363,7 @@ class TelephonyAdapter(ABC):
 
 
 class TelnyxMediaStreamTransport(CallTransport):
-    """Telnyx TeXML bidirectional WebSocket transport (PCMU 8kHz mu-law)."""
+    """Telnyx TeXML bidirectional WebSocket transport (PCMU 8kHz, paced 20ms RTP frames)."""
 
     source = "telnyx"
     input_format = TELNYX_AUDIO_FORMAT
@@ -318,27 +374,88 @@ class TelnyxMediaStreamTransport(CallTransport):
         self._stream_id = stream_id
         self.call_id = call_id
         self._send_lock = asyncio.Lock()
+        self._carry = bytearray()
+        self._out_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        self._closed = False
+        self._pacer_task = asyncio.create_task(self._pacer_loop(), name=f"telnyx-pacer-{call_id}")
 
     async def _send_json(self, payload: dict[str, Any]) -> None:
         async with self._send_lock:
             await self._ws.send_text(json.dumps(payload))
 
+    async def _pacer_loop(self) -> None:
+        """Pace outbound PCMU frames at exact 160-byte / 20ms intervals for clean RTP audio."""
+        loop = asyncio.get_running_loop()
+        next_send_at = loop.time()
+        try:
+            while not self._closed:
+                kind, payload = await self._out_queue.get()
+                if kind == "mark":
+                    # Flush any remaining partial bytes (<160) padded with mu-law silence.
+                    if self._carry:
+                        frame = bytes(self._carry) + bytes([MULAW_SILENCE_BYTE]) * (
+                            TELNYX_FRAME_BYTES - len(self._carry)
+                        )
+                        self._carry.clear()
+                        await self._send_raw_frame(frame)
+                    try:
+                        await self._send_json(
+                            {
+                                "event": "mark",
+                                "stream_id": self._stream_id,
+                                "mark": {"name": payload},
+                            }
+                        )
+                    except Exception:
+                        return
+                    continue
+
+                if kind == "audio":
+                    now = loop.time()
+                    if next_send_at < now - 0.12:
+                        next_send_at = now
+                    delay = next_send_at - now
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    await self._send_raw_frame(payload)
+                    next_send_at += TELNYX_FRAME_INTERVAL_SEC
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
+    async def _send_raw_frame(self, frame: bytes) -> None:
+        encoded = base64.b64encode(frame).decode("ascii")
+        try:
+            await self._send_json(
+                {
+                    "event": "media",
+                    "stream_id": self._stream_id,
+                    "media": {"payload": encoded},
+                }
+            )
+        except Exception:
+            pass
+
     async def send_audio(self, chunk: bytes) -> None:
-        for offset in range(0, len(chunk), TELNYX_MAX_CHUNK_BYTES):
-            slice_bytes = chunk[offset : offset + TELNYX_MAX_CHUNK_BYTES]
-            encoded = base64.b64encode(slice_bytes).decode("ascii")
-            try:
-                await self._send_json(
-                    {
-                        "event": "media",
-                        "stream_id": self._stream_id,
-                        "media": {"payload": encoded},
-                    }
-                )
-            except Exception:
-                return
+        if self._closed or not chunk:
+            return
+        # Apply pure-Python soft-limited gain boost so phone audio is crisp & loud.
+        boosted = chunk.translate(TELNYX_MULAW_GAIN_TABLE)
+        self._carry.extend(boosted)
+        while len(self._carry) >= TELNYX_FRAME_BYTES:
+            frame = bytes(self._carry[:TELNYX_FRAME_BYTES])
+            del self._carry[:TELNYX_FRAME_BYTES]
+            self._out_queue.put_nowait(("audio", frame))
 
     async def clear_audio(self) -> None:
+        # Drain queued outbound frames immediately on barge-in.
+        self._carry.clear()
+        while not self._out_queue.empty():
+            try:
+                self._out_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
         try:
             await self._send_json(
                 {
@@ -350,16 +467,20 @@ class TelnyxMediaStreamTransport(CallTransport):
             pass
 
     async def send_mark(self, name: str) -> None:
-        try:
-            await self._send_json(
-                {
-                    "event": "mark",
-                    "stream_id": self._stream_id,
-                    "mark": {"name": name},
-                }
-            )
-        except Exception:
-            pass
+        if self._closed:
+            return
+        self._out_queue.put_nowait(("mark", name))
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._pacer_task and not self._pacer_task.done():
+            self._pacer_task.cancel()
+            try:
+                await self._pacer_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 class TelnyxAdapter(TelephonyAdapter):
@@ -392,6 +513,9 @@ class TelnyxAdapter(TelephonyAdapter):
         await websocket.accept()
         agent: VoiceCallAgent | None = None
         disconnect_reason = "stream_closed"
+        inbound_level_logged = False
+        inbound_bytes = 0
+        inbound_peak = 0
 
         try:
             while True:
@@ -434,6 +558,12 @@ class TelnyxAdapter(TelephonyAdapter):
                         "from": caller_from,
                         "to": start_info.get("to") or start_info.get("callee"),
                     }
+                    logger.info(
+                        "[CALL %s] Telnyx stream start | media_format=%s | tracks=%s",
+                        short_call_id,
+                        start_info.get("media_format"),
+                        start_info.get("tracks"),
+                    )
 
                     transport = TelnyxMediaStreamTransport(
                         websocket=websocket,
@@ -458,6 +588,20 @@ class TelnyxAdapter(TelephonyAdapter):
                     if payload_b64:
                         try:
                             pcm_bytes = base64.b64decode(payload_b64)
+                            if not inbound_level_logged:
+                                inbound_bytes += len(pcm_bytes)
+                                for byte_val in pcm_bytes:
+                                    amp = abs(TELNYX_LINEAR_RMS_LUT[byte_val])
+                                    if amp > inbound_peak:
+                                        inbound_peak = amp
+                                if inbound_bytes >= 16000:
+                                    inbound_level_logged = True
+                                    logger.info(
+                                        "[CALL %s] Inbound audio level check | bytes=%d | peak=%.0f/32635",
+                                        agent.transport.call_id,
+                                        inbound_bytes,
+                                        inbound_peak,
+                                    )
                             await agent.push_audio(pcm_bytes)
                         except Exception as exc:
                             logger.warning("Failed decoding inbound media chunk: %s", exc)

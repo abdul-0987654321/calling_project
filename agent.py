@@ -95,7 +95,9 @@ def _is_meaningful_barge_in(transcript: str) -> bool:
     return total_chars >= 2
 
 
-def _pop_speakable_chunk(buffer: str, *, flush_all: bool = False) -> tuple[str, str]:
+def _pop_speakable_chunk(
+    buffer: str, *, flush_all: bool = False, is_first_chunk: bool = False
+) -> tuple[str, str]:
     """Slice natural sentence/clause chunks from streamed LLM text for low-latency TTS."""
     if not buffer:
         return "", ""
@@ -108,13 +110,26 @@ def _pop_speakable_chunk(buffer: str, *, flush_all: bool = False) -> tuple[str, 
         split_at = match.end()
         return buffer[:split_at].strip(), buffer[split_at:]
 
-    if len(buffer) >= 38:
+    # Flush the very first phrase quickly so the caller doesn't sit in silence.
+    if is_first_chunk:
+        if len(buffer) >= 12:
+            comma_match = _COMMA_BOUNDARY_RE.search(buffer)
+            if comma_match:
+                split_at = comma_match.end()
+                return buffer[:split_at].strip(), buffer[split_at:]
+        if len(buffer) >= 34:
+            last_space = buffer.rfind(" ")
+            if last_space >= 12:
+                return buffer[:last_space].strip(), buffer[last_space + 1 :]
+        return "", buffer
+
+    if len(buffer) >= 36:
         comma_match = _COMMA_BOUNDARY_RE.search(buffer)
         if comma_match:
             split_at = comma_match.end()
             return buffer[:split_at].strip(), buffer[split_at:]
 
-    if len(buffer) >= 90:
+    if len(buffer) >= 80:
         last_space = buffer.rfind(" ")
         if last_space > 20:
             return buffer[:last_space].strip(), buffer[last_space + 1 :]
@@ -170,6 +185,8 @@ class VoiceCallAgent:
         self._tts_cleared_event.set()
         self._pcm_carry = b""
         self._current_ai_text = ""
+        self._turn_started_at = 0.0
+        self._tts_first_audio_logged = False
 
     def _log(self, level: int, message: str, *args: Any, **kwargs: Any) -> None:
         logger.log(
@@ -251,8 +268,8 @@ class VoiceCallAgent:
         )
 
         try:
-            await self._connect_stt()
-            await self._connect_tts()
+            # Connect STT and TTS in parallel to shave ~400-800ms off call answer latency.
+            await asyncio.gather(self._connect_stt(), self._connect_tts())
         except Exception as exc:
             self._log(logging.ERROR, "Deepgram connection failed: %s", exc)
             await self.transport.emit_event(
@@ -280,19 +297,24 @@ class VoiceCallAgent:
         return {"Authorization": f"Token {self.settings.deepgram_api_key}"}
 
     async def _connect_stt(self) -> None:
-        params = {
-            "model": self.settings.deepgram_stt_model,
-            "encoding": self.transport.input_format.encoding,
-            "sample_rate": str(self.transport.input_format.sample_rate),
-            "channels": str(self.transport.input_format.channels),
-            "interim_results": "true",
-            "punctuate": "true",
-            "smart_format": "true",
-            "endpointing": "350",
-            "utterance_end_ms": "1000",
-            "vad_events": "true",
-        }
-        url = f"wss://api.deepgram.com/v1/listen?{urlencode(params)}"
+        query_pairs: list[tuple[str, str]] = [
+            ("model", self.settings.deepgram_stt_model),
+            ("language", self.settings.deepgram_stt_language),
+            ("encoding", self.transport.input_format.encoding),
+            ("sample_rate", str(self.transport.input_format.sample_rate)),
+            ("channels", str(self.transport.input_format.channels)),
+            ("interim_results", "true"),
+            ("punctuate", "true"),
+            ("smart_format", "true"),
+            ("endpointing", "250"),
+            ("utterance_end_ms", "1000"),
+            ("vad_events", "true"),
+        ]
+        # Deepgram Nova-3 accepts repeated keyterm= parameters (never comma-separated).
+        if self.settings.deepgram_stt_model.startswith("nova-3"):
+            for term in self.settings.deepgram_keyterms:
+                query_pairs.append(("keyterm", term))
+        url = f"wss://api.deepgram.com/v1/listen?{urlencode(query_pairs)}"
         self._stt_ws = await websockets.connect(
             url,
             additional_headers=self._deepgram_headers(),
@@ -522,6 +544,13 @@ class VoiceCallAgent:
 
                     duration = len(audio) / self.transport.output_format.bytes_per_second
                     now = time.monotonic()
+                    if not self._tts_first_audio_logged and self._turn_started_at:
+                        self._tts_first_audio_logged = True
+                        self._log(
+                            logging.INFO,
+                            "TTS first audio in %.2fs",
+                            now - self._turn_started_at,
+                        )
                     self._playback_end_estimate = (
                         max(self._playback_end_estimate, now) + duration
                     )
@@ -695,7 +724,10 @@ class VoiceCallAgent:
         tts_buffer = ""
         history_recorded = False
         first_token_logged = False
+        first_chunk_sent = False
         turn_started = time.monotonic()
+        self._turn_started_at = turn_started
+        self._tts_first_audio_logged = False
 
         try:
             await self.transport.emit_event("status", {"status": "thinking"})
@@ -716,8 +748,8 @@ class VoiceCallAgent:
                 model=self._llm_config.model,
                 messages=self._history,  # type: ignore[arg-type]
                 stream=True,
-                temperature=0.5,
-                max_tokens=220,
+                temperature=0.4,
+                max_tokens=140,
             )
 
             async for chunk in stream:
@@ -732,7 +764,7 @@ class VoiceCallAgent:
                 if not first_token_logged:
                     first_token_logged = True
                     self._log(
-                        logging.DEBUG,
+                        logging.INFO,
                         "LLM first token in %.2fs",
                         time.monotonic() - turn_started,
                     )
@@ -745,7 +777,9 @@ class VoiceCallAgent:
                 )
 
                 tts_buffer += delta
-                to_speak, tts_buffer = _pop_speakable_chunk(tts_buffer, flush_all=False)
+                to_speak, tts_buffer = _pop_speakable_chunk(
+                    tts_buffer, flush_all=False, is_first_chunk=not first_chunk_sent
+                )
                 if to_speak:
                     clean_chunk = _clean_for_speech(to_speak)
                     if clean_chunk:
@@ -759,6 +793,7 @@ class VoiceCallAgent:
                             await self._tts_send_json(
                                 {"type": "Speak", "text": clean_chunk}
                             )
+                        first_chunk_sent = True
 
             if self._closed or epoch != self._response_epoch:
                 return
@@ -856,6 +891,11 @@ class VoiceCallAgent:
             except Exception:
                 pass
             self._llm_client = None
+
+        try:
+            await self.transport.close()
+        except Exception:
+            pass
 
         if self._transcript_buffer:
             leftover = _WHITESPACE_RE.sub(" ", " ".join(self._transcript_buffer)).strip()
