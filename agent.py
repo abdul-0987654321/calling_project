@@ -11,9 +11,11 @@ import json
 import logging
 import re
 import time
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Callable
 from urllib.parse import urlencode
 
 import websockets
@@ -128,10 +130,12 @@ class VoiceCallAgent:
         transport: CallTransport,
         app_settings: Settings,
         caller_info: dict[str, Any] | None = None,
+        on_call_complete: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.transport = transport
         self.settings = app_settings
         self.caller_info = caller_info or {}
+        self._on_call_complete = on_call_complete
 
         self._llm_client: AsyncOpenAI | None = None
         self._llm_config: LLMConfig | None = None
@@ -146,10 +150,12 @@ class VoiceCallAgent:
 
         self._closed = False
         self._started_at = 0.0
+        self._started_at_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._last_audio_sent_at = 0.0
         self._turn_count = 0
 
         self._transcript_buffer: list[str] = []
+        self._transcript_log: list[dict[str, str]] = []
         self._history: list[dict[str, str]] = [
             {"role": "system", "content": app_settings.system_prompt}
         ]
@@ -174,9 +180,41 @@ class VoiceCallAgent:
             **kwargs,
         )
 
+    def _record_transcript(self, role: str, text: str) -> None:
+        clean = text.strip()
+        if not clean:
+            return
+        self._transcript_log.append(
+            {
+                "role": role,
+                "text": clean,
+                "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+            }
+        )
+
+    def _build_call_record(self, duration_sec: float) -> dict[str, Any]:
+        source = "web" if self.transport.source == "browser" else "phone"
+        if source == "web":
+            caller = "Browser Demo"
+        else:
+            caller = str(
+                self.caller_info.get("from")
+                or self.caller_info.get("caller")
+                or "Unknown Caller"
+            )
+        return {
+            "id": uuid.uuid4().hex[:8],
+            "source": source,
+            "caller": caller,
+            "started_at": self._started_at_iso,
+            "duration_sec": int(round(duration_sec)),
+            "transcript": list(self._transcript_log),
+        }
+
     async def start(self) -> None:
         """Connect STT, TTS, and LLM client, then greet the caller."""
         self._started_at = time.monotonic()
+        self._started_at_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._last_audio_sent_at = self._started_at
 
         meta = f"source={self.transport.source}"
@@ -452,6 +490,7 @@ class VoiceCallAgent:
         if not user_text:
             return
         self._turn_count += 1
+        self._record_transcript("caller", user_text)
         self._log(logging.INFO, "Caller: %s", user_text)
         await self.transport.emit_event(
             "transcript_final", {"role": "user", "text": user_text}
@@ -618,6 +657,7 @@ class VoiceCallAgent:
             self._current_ai_text = clean
             self._history.append({"role": "assistant", "content": clean})
             self._trim_history()
+            self._record_transcript("ai", clean)
 
             self._log(logging.INFO, "AI: %s", clean)
             await self.transport.emit_event("status", {"status": "speaking"})
@@ -735,6 +775,7 @@ class VoiceCallAgent:
             if final_reply:
                 self._history.append({"role": "assistant", "content": final_reply})
                 self._trim_history()
+                self._record_transcript("ai", final_reply)
                 history_recorded = True
                 self._log(logging.INFO, "AI: %s", final_reply)
                 await self.transport.emit_event(
@@ -749,6 +790,7 @@ class VoiceCallAgent:
             if partial and not history_recorded:
                 self._history.append({"role": "assistant", "content": f"{partial}..."})
                 self._trim_history()
+                self._record_transcript("ai", f"{partial}...")
             raise
         except Exception as exc:
             self._log(logging.ERROR, "LLM/TTS turn failed: %s", exc)
@@ -815,7 +857,19 @@ class VoiceCallAgent:
                 pass
             self._llm_client = None
 
+        if self._transcript_buffer:
+            leftover = _WHITESPACE_RE.sub(" ", " ".join(self._transcript_buffer)).strip()
+            self._transcript_buffer.clear()
+            if leftover:
+                self._record_transcript("caller", leftover)
+
         duration = time.monotonic() - self._started_at if self._started_at else 0.0
+        if self._on_call_complete is not None:
+            try:
+                self._on_call_complete(self._build_call_record(duration))
+            except Exception as exc:
+                self._log(logging.WARNING, "Failed saving call history record: %s", exc)
+
         self._log(
             logging.INFO,
             "Call ended (reason=%s, duration=%.1fs, caller_turns=%d)",

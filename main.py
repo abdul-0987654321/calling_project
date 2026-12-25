@@ -6,14 +6,15 @@ import asyncio
 import base64
 import json
 import logging
+import threading
 import time
 import uuid
 from abc import ABC, abstractmethod
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from xml.sax.saxutils import quoteattr
 
 import httpx
@@ -47,6 +48,55 @@ TELNYX_MAX_CHUNK_BYTES = 1600
 # Keep-alive monitor history capacity (~4 hours at 4-minute intervals).
 KEEPALIVE_HISTORY_LIMIT = 60
 KEEPALIVE_STARTUP_DELAY_SECONDS = 10.0
+
+# In-memory call history capacity (newest 50 completed calls; resets on restart).
+CALL_HISTORY_LIMIT = 50
+PENDING_CALLERS_LIMIT = 100
+
+
+# =============================================================================
+# In-Memory Call History & Transcript Store (no database required)
+# =============================================================================
+
+
+class CallHistoryStore:
+    """Thread-safe in-memory store for the latest completed phone and web calls."""
+
+    def __init__(self, maxlen: int = CALL_HISTORY_LIMIT) -> None:
+        self._calls: deque[dict[str, Any]] = deque(maxlen=maxlen)
+        self._pending_callers: OrderedDict[str, str] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def remember_caller(self, call_sid: str, caller_from: str) -> None:
+        """Cache caller number from POST /incoming-call in case WS start omits it."""
+        if not call_sid or not caller_from:
+            return
+        with self._lock:
+            self._pending_callers[call_sid] = caller_from
+            self._pending_callers.move_to_end(call_sid)
+            while len(self._pending_callers) > PENDING_CALLERS_LIMIT:
+                self._pending_callers.popitem(last=False)
+
+    def pop_caller(self, *call_ids: str | None) -> str | None:
+        with self._lock:
+            for cid in call_ids:
+                if cid and cid in self._pending_callers:
+                    return self._pending_callers.pop(cid)
+        return None
+
+    def add(self, record: dict[str, Any]) -> None:
+        with self._lock:
+            self._calls.append(record)
+
+    def list_newest_first(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(reversed(self._calls))
+
+    def clear(self) -> int:
+        with self._lock:
+            count = len(self._calls)
+            self._calls.clear()
+            return count
 
 
 # =============================================================================
@@ -240,7 +290,11 @@ class TelephonyAdapter(ABC):
         """Return the provider webhook response (TeXML / TwiML / Plivo XML)."""
 
     @abstractmethod
-    async def handle_media_stream(self, websocket: WebSocket) -> None:
+    async def handle_media_stream(
+        self,
+        websocket: WebSocket,
+        on_call_complete: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         """Run the provider's WebSocket media stream loop connected to VoiceCallAgent."""
 
 
@@ -322,7 +376,11 @@ class TelnyxAdapter(TelephonyAdapter):
         )
         return Response(content=texml, media_type="application/xml")
 
-    async def handle_media_stream(self, websocket: WebSocket) -> None:
+    async def handle_media_stream(
+        self,
+        websocket: WebSocket,
+        on_call_complete: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         await websocket.accept()
         agent: VoiceCallAgent | None = None
         disconnect_reason = "stream_closed"
@@ -342,21 +400,30 @@ class TelnyxAdapter(TelephonyAdapter):
 
                 elif event == "start":
                     start_info = msg.get("start") or {}
+                    custom_params = start_info.get("custom_parameters") or {}
                     stream_id = (
                         msg.get("stream_id")
                         or start_info.get("stream_id")
                         or msg.get("streamSid")
                         or uuid.uuid4().hex[:12]
                     )
-                    raw_call_id = (
-                        start_info.get("call_control_id")
-                        or start_info.get("call_sid")
-                        or stream_id
-                    )
+                    call_control_id = start_info.get("call_control_id")
+                    call_sid = start_info.get("call_sid")
+                    raw_call_id = call_control_id or call_sid or stream_id
                     short_call_id = str(raw_call_id)[-10:]
 
+                    cached_from = call_history_store.pop_caller(
+                        str(call_sid) if call_sid else None,
+                        str(call_control_id) if call_control_id else None,
+                    )
+                    caller_from = (
+                        start_info.get("from")
+                        or start_info.get("caller")
+                        or custom_params.get("from")
+                        or cached_from
+                    )
                     caller_info = {
-                        "from": start_info.get("from") or start_info.get("caller"),
+                        "from": caller_from,
                         "to": start_info.get("to") or start_info.get("callee"),
                     }
 
@@ -369,6 +436,7 @@ class TelnyxAdapter(TelephonyAdapter):
                         transport=transport,
                         app_settings=settings,
                         caller_info=caller_info,
+                        on_call_complete=on_call_complete,
                     )
                     await agent.start()
 
@@ -496,6 +564,7 @@ def resolve_stream_url(request: Request, path: str = "/media-stream") -> str:
 # =============================================================================
 
 telephony_adapter = get_telephony_adapter(settings.telephony_provider)
+call_history_store = CallHistoryStore(maxlen=CALL_HISTORY_LIMIT)
 keepalive_monitor = KeepAliveMonitor(
     target_url=_resolve_keepalive_target(settings.public_url),
     interval_seconds=settings.keepalive_interval_seconds,
@@ -582,6 +651,21 @@ async def ping_now() -> dict[str, Any]:
     return {"ping": result, **keepalive_monitor.snapshot()}
 
 
+@app.get("/api/calls")
+async def get_calls() -> dict[str, Any]:
+    """Return latest completed phone and browser calls (newest first, in-memory)."""
+    calls = call_history_store.list_newest_first()
+    return {"calls": calls, "total": len(calls), "storage": "in-memory"}
+
+
+@app.delete("/api/calls")
+async def clear_calls() -> dict[str, Any]:
+    """Clear the in-memory call history for fresh demos."""
+    cleared = call_history_store.clear()
+    logger.info("Cleared %d call(s) from in-memory call history", cleared)
+    return {"cleared": cleared, "calls": [], "total": 0, "storage": "in-memory"}
+
+
 @app.get("/demo")
 async def demo_page() -> FileResponse:
     """Serve the live browser voice demo UI."""
@@ -613,6 +697,9 @@ async def incoming_call(request: Request) -> Response:
     except Exception:
         pass
 
+    if call_sid and caller_from:
+        call_history_store.remember_caller(call_sid, caller_from)
+
     stream_url = resolve_stream_url(request, "/media-stream")
     logger.info(
         "Incoming call webhook | provider=%s | call=%s | from=%s | to=%s | stream_url=%s",
@@ -628,7 +715,9 @@ async def incoming_call(request: Request) -> Response:
 @app.websocket("/media-stream")
 async def media_stream(websocket: WebSocket) -> None:
     """Bidirectional telephony media WebSocket endpoint."""
-    await telephony_adapter.handle_media_stream(websocket)
+    await telephony_adapter.handle_media_stream(
+        websocket, on_call_complete=call_history_store.add
+    )
 
 
 @app.websocket("/web-stream")
@@ -637,7 +726,11 @@ async def web_stream(websocket: WebSocket) -> None:
     await websocket.accept()
     call_id = f"web-{uuid.uuid4().hex[:6]}"
     transport = BrowserWebSocketTransport(websocket=websocket, call_id=call_id)
-    agent = VoiceCallAgent(transport=transport, app_settings=settings)
+    agent = VoiceCallAgent(
+        transport=transport,
+        app_settings=settings,
+        on_call_complete=call_history_store.add,
+    )
     disconnect_reason = "ended_by_user"
 
     try:

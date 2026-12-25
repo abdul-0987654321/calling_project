@@ -18,10 +18,10 @@ Both phone calls and the live browser demo share the exact same `VoiceCallAgent`
 
 ## Project Files
 
-- `main.py` — FastAPI server (`GET /`, `POST /incoming-call`, `WS /media-stream`, `WS /web-stream`, `GET /demo`, `GET /api/ping-status`, `POST /api/ping-now`), modular `TelephonyAdapter` layer (`TelnyxAdapter`), and built-in 4-minute self-ping keep-alive monitor
+- `main.py` — FastAPI server (`GET /`, `POST /incoming-call`, `WS /media-stream`, `WS /web-stream`, `GET /demo`, `GET /api/ping-status`, `POST /api/ping-now`, `GET /api/calls`, `DELETE /api/calls`), modular `TelephonyAdapter` layer (`TelnyxAdapter`), in-memory `CallHistoryStore`, and built-in 4-minute self-ping keep-alive monitor
 - `agent.py` — Real-time voice pipeline (Deepgram Nova-3 STT → streaming LLM → Deepgram Aura TTS + barge-in)
-- `config.py` — Environment variables, LLM provider switcher (OpenAI / Telnyx Inference), and customizable receptionist prompt
-- `static/demo.html` — Live browser voice call demo UI with side-panel Self-Ping latency/uptime graph
+- `config.py` — Environment variables, LLM provider switcher (OpenAI / Telnyx Inference), `DEEPGRAM_TTS_MODEL` option, and customizable receptionist prompt
+- `static/demo.html` — Live browser voice call demo UI with side-panel Self-Ping latency/uptime graph and expandable Call History & Transcript panel
 - `requirements.txt` — Minimal Python 3.11+ dependencies
 - `render.yaml` — Render free-tier Web Service blueprint
 - `.env.example` — Template for required environment variables
@@ -67,6 +67,16 @@ Both phone calls and the live browser demo share the exact same `VoiceCallAgent`
   LLM_MODEL=meta-llama/Llama-3.3-70B-Instruct
   ```
   (`config.py` also accepts `https://api.telnyx.com/v2/ai` and automatically switches to `TELNYX_API_KEY`.)
+
+## Call History (In-Memory)
+
+- Completed browser (`/web-stream`) and Telnyx phone (`/media-stream`) calls are stored automatically in memory (latest 50 calls, no database needed) and shown on `/demo` under **Call History** with expandable transcripts and a **Copy Transcript** button.
+- API endpoints: `GET /api/calls` (newest first) and `DELETE /api/calls` (clear history).
+- Because history is in-memory, it survives browser refreshes but clears whenever the Render server restarts or redeploys.
+
+## TTS Cost Option
+
+`DEEPGRAM_TTS_MODEL` defaults to `aura-2-thalia-en`. If you want to cut Deepgram TTS cost roughly in half, set `DEEPGRAM_TTS_MODEL=aura-asteria-en` (Aura-1) in `.env` or Render environment variables.
 
 ## Customizing the Receptionist
 

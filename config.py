@@ -165,6 +165,7 @@ def load_settings() -> Settings:
         or "telnyx",
         deepgram_stt_model=os.getenv("DEEPGRAM_STT_MODEL", "nova-3").strip()
         or "nova-3",
+        # Default Aura-2 voice; set DEEPGRAM_TTS_MODEL=aura-asteria-en (Aura-1) to cut TTS cost ~50%.
         deepgram_tts_model=os.getenv("DEEPGRAM_TTS_MODEL", "aura-2-thalia-en").strip()
         or "aura-2-thalia-en",
         log_level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO",

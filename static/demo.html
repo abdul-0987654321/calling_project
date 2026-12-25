@@ -667,6 +667,243 @@
       font-size: 0.82rem;
     }
 
+    /* Call History Panel */
+    .history-card {
+      width: 100%;
+    }
+
+    .history-header {
+      padding: 15px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .history-title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .history-title-group h2 {
+      margin: 0;
+      font-size: 0.94rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .history-count {
+      font-size: 0.72rem;
+      font-weight: 650;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .history-note {
+      font-size: 0.74rem;
+      color: var(--text-dim);
+    }
+
+    .history-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-mini {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-muted);
+      font-size: 0.78rem;
+      font-weight: 550;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-mini:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--text);
+    }
+    .btn-mini:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-mini.danger:hover:not(:disabled) {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: var(--danger-soft);
+      color: #fecaca;
+    }
+
+    .history-list {
+      padding: 14px 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 460px;
+      overflow-y: auto;
+    }
+
+    .history-empty {
+      text-align: center;
+      color: var(--text-dim);
+      font-size: 0.86rem;
+      padding: 18px 10px;
+    }
+
+    .call-item {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.025);
+      overflow: hidden;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .call-item.open {
+      border-color: var(--border-strong);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .call-row {
+      width: 100%;
+      background: none;
+      border: none;
+      color: inherit;
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: auto 1fr auto auto auto auto;
+      align-items: center;
+      gap: 12px;
+      cursor: pointer;
+      text-align: left;
+      font-family: inherit;
+    }
+    .call-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .source-badge {
+      font-size: 0.69rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .source-badge.phone {
+      color: var(--blue);
+      background: var(--blue-soft);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .source-badge.web {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    .call-caller {
+      font-size: 0.89rem;
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .call-meta-pill {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .call-chevron {
+      font-size: 0.78rem;
+      color: var(--text-dim);
+      transition: transform 0.16s ease;
+    }
+    .call-item.open .call-chevron {
+      transform: rotate(90deg);
+      color: var(--text-muted);
+    }
+
+    .call-details {
+      border-top: 1px solid var(--border);
+      padding: 12px 14px 14px;
+      background: rgba(7, 10, 16, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .call-details-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.74rem;
+      color: var(--text-dim);
+    }
+
+    .call-transcript-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 280px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .ct-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      line-height: 1.44;
+      border: 1px solid var(--border);
+    }
+    .ct-row.caller {
+      background: rgba(16, 185, 129, 0.10);
+      border-color: rgba(16, 185, 129, 0.24);
+    }
+    .ct-row.ai {
+      background: rgba(255, 255, 255, 0.04);
+      border-color: var(--border);
+    }
+
+    .ct-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.69rem;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .ct-row.caller .ct-meta {
+      color: var(--accent);
+    }
+    .ct-row.ai .ct-meta {
+      color: var(--blue);
+    }
+    .ct-time {
+      color: var(--text-dim);
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
     footer {
       text-align: center;
       padding: 4px 0 2px;
@@ -718,6 +955,16 @@
       }
       .bubble {
         max-width: 92%;
+      }
+      .call-row {
+        grid-template-columns: auto 1fr auto;
+        row-gap: 6px;
+      }
+      .call-time-col {
+        grid-column: 1 / 3;
+      }
+      .call-msgs-col {
+        display: none;
       }
     }
   </style>
@@ -833,6 +1080,23 @@
         </div>
       </aside>
     </main>
+
+    <section class="card history-card" aria-label="Call history">
+      <div class="history-header">
+        <div class="history-title-group">
+          <h2>Call History</h2>
+          <span class="history-count" id="historyCount">0</span>
+          <span class="history-note">In-memory &middot; clears when server restarts</span>
+        </div>
+        <div class="history-actions">
+          <button class="btn-mini" id="historyRefreshBtn" type="button">Refresh</button>
+          <button class="btn-mini danger" id="historyClearBtn" type="button">Clear</button>
+        </div>
+      </div>
+      <div class="history-list" id="historyList">
+        <div class="history-empty">Completed browser and phone calls will appear here automatically.</div>
+      </div>
+    </section>
 
     <footer>
       Open-source on
@@ -1397,6 +1661,13 @@
         if (!keepError) {
           setStatus("idle", fromSocketClose ? "Call Ended" : "Ready");
         }
+        if (socket) {
+          setTimeout(() => {
+            if (typeof fetchCallHistory === "function") {
+              fetchCallHistory();
+            }
+          }, 450);
+        }
       }
 
       callBtn.addEventListener("click", () => {
@@ -1710,6 +1981,260 @@
       fetchPingStatus();
       setInterval(fetchPingStatus, 15000);
       setInterval(updatePingCountdown, 1000);
+
+      // =====================================================================
+      // In-Memory Call History & Expandable Transcript Panel
+      // =====================================================================
+      const historyList = document.getElementById("historyList");
+      const historyCount = document.getElementById("historyCount");
+      const historyRefreshBtn = document.getElementById("historyRefreshBtn");
+      const historyClearBtn = document.getElementById("historyClearBtn");
+
+      const expandedCallIds = new Set();
+      let cachedCalls = [];
+
+      function formatDuration(seconds) {
+        const total = Math.max(0, Math.round(Number(seconds) || 0));
+        if (total < 60) return `${total}s`;
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+      }
+
+      function formatCallDateTime(isoString) {
+        if (!isoString) return "--";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return "--";
+        return d.toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      }
+
+      function buildCopyText(call) {
+        const header = [
+          `Call ID: ${call.id}`,
+          `Source: ${call.source === "phone" ? "Phone" : "Web"}`,
+          `Caller: ${call.caller}`,
+          `Started: ${call.started_at}`,
+          `Duration: ${formatDuration(call.duration_sec)}`,
+          "",
+        ];
+        const lines = (call.transcript || []).map((entry) => {
+          const speaker = entry.role === "caller" ? "Caller" : "AI";
+          return `[${entry.time || "--:--:--"}] ${speaker}: ${entry.text}`;
+        });
+        if (lines.length === 0) lines.push("(No transcript messages recorded)");
+        return [...header, ...lines].join("\n");
+      }
+
+      async function copyTextToClipboard(text, btn) {
+        const original = btn.textContent;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          btn.textContent = "Copied!";
+        } catch (_) {
+          btn.textContent = "Copy failed";
+        }
+        setTimeout(() => {
+          btn.textContent = original;
+        }, 1600);
+      }
+
+      function renderCallHistory(calls) {
+        cachedCalls = Array.isArray(calls) ? calls : [];
+        historyCount.textContent = String(cachedCalls.length);
+        historyClearBtn.disabled = cachedCalls.length === 0;
+
+        while (historyList.firstChild) {
+          historyList.removeChild(historyList.firstChild);
+        }
+
+        if (cachedCalls.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "history-empty";
+          empty.textContent = "Completed browser and phone calls will appear here automatically.";
+          historyList.appendChild(empty);
+          return;
+        }
+
+        cachedCalls.forEach((call) => {
+          const isOpen = expandedCallIds.has(call.id);
+          const item = document.createElement("div");
+          item.className = `call-item${isOpen ? " open" : ""}`;
+
+          const rowBtn = document.createElement("button");
+          rowBtn.type = "button";
+          rowBtn.className = "call-row";
+          rowBtn.setAttribute("aria-expanded", String(isOpen));
+
+          const srcBadge = document.createElement("span");
+          const isPhone = call.source === "phone";
+          srcBadge.className = `source-badge ${isPhone ? "phone" : "web"}`;
+          srcBadge.textContent = isPhone ? "Phone" : "Web";
+
+          const callerEl = document.createElement("span");
+          callerEl.className = "call-caller";
+          callerEl.textContent = call.caller || (isPhone ? "Unknown Caller" : "Browser Demo");
+
+          const timeEl = document.createElement("span");
+          timeEl.className = "call-meta-pill call-time-col";
+          timeEl.textContent = formatCallDateTime(call.started_at);
+
+          const durEl = document.createElement("span");
+          durEl.className = "call-meta-pill";
+          durEl.textContent = formatDuration(call.duration_sec);
+
+          const msgCount = (call.transcript || []).length;
+          const msgsEl = document.createElement("span");
+          msgsEl.className = "call-meta-pill call-msgs-col";
+          msgsEl.textContent = `${msgCount} ${msgCount === 1 ? "msg" : "msgs"}`;
+
+          const chev = document.createElement("span");
+          chev.className = "call-chevron";
+          chev.textContent = "▸";
+
+          rowBtn.appendChild(srcBadge);
+          rowBtn.appendChild(callerEl);
+          rowBtn.appendChild(timeEl);
+          rowBtn.appendChild(durEl);
+          rowBtn.appendChild(msgsEl);
+          rowBtn.appendChild(chev);
+
+          const details = document.createElement("div");
+          details.className = "call-details";
+          details.hidden = !isOpen;
+
+          const detailsHead = document.createElement("div");
+          detailsHead.className = "call-details-head";
+
+          const idLabel = document.createElement("span");
+          idLabel.textContent = `Call ID: ${call.id}`;
+
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "btn-mini";
+          copyBtn.textContent = "Copy Transcript";
+          copyBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            copyTextToClipboard(buildCopyText(call), copyBtn);
+          });
+
+          detailsHead.appendChild(idLabel);
+          detailsHead.appendChild(copyBtn);
+          details.appendChild(detailsHead);
+
+          const rowsWrap = document.createElement("div");
+          rowsWrap.className = "call-transcript-rows";
+
+          const transcriptItems = call.transcript || [];
+          if (transcriptItems.length === 0) {
+            const noneEl = document.createElement("div");
+            noneEl.className = "history-empty";
+            noneEl.textContent = "No transcript messages were recorded for this call.";
+            rowsWrap.appendChild(noneEl);
+          } else {
+            transcriptItems.forEach((entry) => {
+              const role = entry.role === "caller" ? "caller" : "ai";
+              const tRow = document.createElement("div");
+              tRow.className = `ct-row ${role}`;
+
+              const meta = document.createElement("div");
+              meta.className = "ct-meta";
+
+              const speaker = document.createElement("span");
+              speaker.textContent = role === "caller" ? "Caller" : "AI Receptionist";
+
+              const tTime = document.createElement("span");
+              tTime.className = "ct-time";
+              tTime.textContent = entry.time || "--:--:--";
+
+              meta.appendChild(speaker);
+              meta.appendChild(tTime);
+
+              const body = document.createElement("div");
+              body.textContent = entry.text || "";
+
+              tRow.appendChild(meta);
+              tRow.appendChild(body);
+              rowsWrap.appendChild(tRow);
+            });
+          }
+
+          details.appendChild(rowsWrap);
+
+          rowBtn.addEventListener("click", () => {
+            const nowOpen = details.hidden;
+            details.hidden = !nowOpen;
+            item.classList.toggle("open", nowOpen);
+            rowBtn.setAttribute("aria-expanded", String(nowOpen));
+            if (nowOpen) expandedCallIds.add(call.id);
+            else expandedCallIds.delete(call.id);
+          });
+
+          item.appendChild(rowBtn);
+          item.appendChild(details);
+          historyList.appendChild(item);
+        });
+      }
+
+      async function fetchCallHistory() {
+        try {
+          const res = await fetch("/api/calls", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          renderCallHistory(data.calls || []);
+        } catch (_) {
+          // Keep existing rendered history on transient fetch error.
+        }
+      }
+
+      historyRefreshBtn.addEventListener("click", async () => {
+        historyRefreshBtn.disabled = true;
+        historyRefreshBtn.textContent = "Refreshing…";
+        try {
+          await fetchCallHistory();
+        } finally {
+          historyRefreshBtn.disabled = false;
+          historyRefreshBtn.textContent = "Refresh";
+        }
+      });
+
+      historyClearBtn.addEventListener("click", async () => {
+        if (cachedCalls.length === 0) return;
+        if (!window.confirm("Clear all in-memory call history?")) return;
+        historyClearBtn.disabled = true;
+        try {
+          const res = await fetch("/api/calls", { method: "DELETE" });
+          if (res.ok) {
+            expandedCallIds.clear();
+            renderCallHistory([]);
+          }
+        } catch (_) {
+          historyClearBtn.disabled = false;
+        }
+      });
+
+      fetchCallHistory();
+      setInterval(() => {
+        if (!inCall) {
+          fetchCallHistory();
+        }
+      }, 15000);
     })();
   </script>
 </body>
