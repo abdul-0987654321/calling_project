@@ -104,6 +104,8 @@ class Settings:
     llm_model: str
     llm_provider_override: str
     public_url: str
+    keepalive_enabled: bool
+    keepalive_interval_seconds: int
     telephony_provider: str
     deepgram_stt_model: str
     deepgram_tts_model: str
@@ -122,7 +124,27 @@ def _normalize_base_url(raw_url: str) -> str:
     return url
 
 
+def _parse_bool(raw: str, default: bool = True) -> bool:
+    val = raw.strip().lower()
+    if not val:
+        return default
+    return val in ("1", "true", "yes", "on")
+
+
+def _parse_int(raw: str, default: int, *, minimum: int) -> int:
+    try:
+        parsed = int(raw.strip())
+    except (ValueError, AttributeError):
+        return default
+    return max(minimum, parsed)
+
+
 def load_settings() -> Settings:
+    # Render automatically provides RENDER_EXTERNAL_URL on Web Services.
+    public_url = (
+        os.getenv("PUBLIC_URL", "").strip()
+        or os.getenv("RENDER_EXTERNAL_URL", "").strip()
+    ).rstrip("/")
     return Settings(
         telnyx_api_key=os.getenv("TELNYX_API_KEY", "").strip(),
         telnyx_phone_number=os.getenv("TELNYX_PHONE_NUMBER", "").strip(),
@@ -134,7 +156,11 @@ def load_settings() -> Settings:
         or DEFAULT_LLM_MODEL,
         llm_provider_override=os.getenv("LLM_PROVIDER", "auto").strip().lower()
         or "auto",
-        public_url=os.getenv("PUBLIC_URL", "").strip().rstrip("/"),
+        public_url=public_url,
+        keepalive_enabled=_parse_bool(os.getenv("KEEPALIVE_ENABLED", "true"), True),
+        keepalive_interval_seconds=_parse_int(
+            os.getenv("KEEPALIVE_INTERVAL_SECONDS", "240"), 240, minimum=30
+        ),
         telephony_provider=os.getenv("TELEPHONY_PROVIDER", "telnyx").strip().lower()
         or "telnyx",
         deepgram_stt_model=os.getenv("DEEPGRAM_STT_MODEL", "nova-3").strip()

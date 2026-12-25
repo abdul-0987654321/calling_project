@@ -24,3 +24,7 @@ services:
         value: gpt-4o-mini
       - key: PUBLIC_URL
         sync: false
+      - key: KEEPALIVE_ENABLED
+        value: "true"
+      - key: KEEPALIVE_INTERVAL_SECONDS
+        value: "240"

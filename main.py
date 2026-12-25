@@ -6,13 +6,17 @@ import asyncio
 import base64
 import json
 import logging
+import time
 import uuid
 from abc import ABC, abstractmethod
+from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
 
+import httpx
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
@@ -39,6 +43,186 @@ BROWSER_OUTPUT_FORMAT = AudioFormat(encoding="linear16", sample_rate=24000, chan
 
 # Max raw PCMU bytes per outbound Telnyx WebSocket frame (1600 bytes = 200ms at 8kHz).
 TELNYX_MAX_CHUNK_BYTES = 1600
+
+# Keep-alive monitor history capacity (~4 hours at 4-minute intervals).
+KEEPALIVE_HISTORY_LIMIT = 60
+KEEPALIVE_STARTUP_DELAY_SECONDS = 10.0
+
+
+# =============================================================================
+# Built-in 24/7 Self-Ping Keep-Alive Monitor
+# =============================================================================
+
+
+def _utc_iso(ts: float | None = None) -> str:
+    dt = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _resolve_keepalive_target(public_url: str) -> str:
+    if not public_url:
+        return ""
+    base = public_url.rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = f"https://{base}"
+    return f"{base}/?keepalive=1"
+
+
+class KeepAliveMonitor:
+    """Periodically pings the deployed service URL and tracks latency/uptime history."""
+
+    def __init__(self, target_url: str, interval_seconds: int, enabled: bool) -> None:
+        self.target_url = target_url
+        self.interval_seconds = interval_seconds
+        self.enabled = enabled
+        self.history: deque[dict[str, Any]] = deque(maxlen=KEEPALIVE_HISTORY_LIMIT)
+        self.total_pings = 0
+        self.success_count = 0
+        self.fail_count = 0
+        self.next_ping_ts: float | None = None
+
+        self._task: asyncio.Task[None] | None = None
+        self._ping_lock = asyncio.Lock()
+        self._stop_event = asyncio.Event()
+
+    def start(self) -> None:
+        if not self.enabled:
+            logger.info("Self-ping disabled (KEEPALIVE_ENABLED=false)")
+            return
+        if not self.target_url:
+            logger.info(
+                "Self-ping waiting for URL (set PUBLIC_URL or deploy on Render with RENDER_EXTERNAL_URL)"
+            )
+            return
+        if self._task and not self._task.done():
+            return
+        self._stop_event.clear()
+        self._task = asyncio.create_task(self._loop(), name="self-ping-keepalive")
+        logger.info(
+            "Self-ping enabled | target=%s | interval=%ds",
+            self.target_url,
+            self.interval_seconds,
+        )
+
+    async def stop(self) -> None:
+        self._stop_event.set()
+        if self._task and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._task = None
+        self.next_ping_ts = None
+
+    async def _loop(self) -> None:
+        self.next_ping_ts = time.time() + KEEPALIVE_STARTUP_DELAY_SECONDS
+        try:
+            await asyncio.wait_for(
+                self._stop_event.wait(), timeout=KEEPALIVE_STARTUP_DELAY_SECONDS
+            )
+            return
+        except asyncio.TimeoutError:
+            pass
+
+        while not self._stop_event.is_set():
+            await self.ping_once(trigger="auto")
+            self.next_ping_ts = time.time() + self.interval_seconds
+            try:
+                await asyncio.wait_for(
+                    self._stop_event.wait(), timeout=self.interval_seconds
+                )
+                return
+            except asyncio.TimeoutError:
+                continue
+
+    async def ping_once(self, trigger: str = "manual") -> dict[str, Any]:
+        if not self.target_url:
+            return {
+                "timestamp": _utc_iso(),
+                "epoch_ms": int(time.time() * 1000),
+                "ok": False,
+                "status_code": None,
+                "latency_ms": 0.0,
+                "error": "No target URL configured (set PUBLIC_URL).",
+                "trigger": trigger,
+            }
+
+        async with self._ping_lock:
+            started = time.perf_counter()
+            ok = False
+            status_code: int | None = None
+            error: str | None = None
+
+            try:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+                    response = await client.get(
+                        self.target_url,
+                        headers={"User-Agent": "calling-project-self-ping/1.0"},
+                    )
+                status_code = response.status_code
+                ok = 200 <= response.status_code < 400
+                if not ok:
+                    error = f"HTTP {response.status_code}"
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+
+            latency_ms = round((time.perf_counter() - started) * 1000, 1)
+            now = time.time()
+            entry: dict[str, Any] = {
+                "timestamp": _utc_iso(now),
+                "epoch_ms": int(now * 1000),
+                "ok": ok,
+                "status_code": status_code,
+                "latency_ms": latency_ms,
+                "error": error,
+                "trigger": trigger,
+            }
+
+            self.total_pings += 1
+            if ok:
+                self.success_count += 1
+                logger.info(
+                    "[KEEPALIVE] OK %s in %.1fms (%s) -> %s",
+                    status_code,
+                    latency_ms,
+                    trigger,
+                    self.target_url,
+                )
+            else:
+                self.fail_count += 1
+                logger.warning(
+                    "[KEEPALIVE] FAIL %s in %.1fms (%s) -> %s",
+                    error,
+                    latency_ms,
+                    trigger,
+                    self.target_url,
+                )
+
+            self.history.append(entry)
+            return entry
+
+    def snapshot(self) -> dict[str, Any]:
+        uptime_pct = (
+            round((self.success_count / self.total_pings) * 100, 1)
+            if self.total_pings > 0
+            else None
+        )
+        history_list = list(self.history)
+        return {
+            "enabled": self.enabled,
+            "active": bool(self.enabled and self.target_url and self._task and not self._task.done()),
+            "target_url": self.target_url or None,
+            "interval_seconds": self.interval_seconds,
+            "total_pings": self.total_pings,
+            "success_count": self.success_count,
+            "fail_count": self.fail_count,
+            "uptime_pct": uptime_pct,
+            "last_ping": history_list[-1] if history_list else None,
+            "next_ping_at": _utc_iso(self.next_ping_ts) if self.next_ping_ts else None,
+            "next_ping_epoch_ms": int(self.next_ping_ts * 1000) if self.next_ping_ts else None,
+            "history": history_list,
+        }
 
 
 # =============================================================================
@@ -312,6 +496,11 @@ def resolve_stream_url(request: Request, path: str = "/media-stream") -> str:
 # =============================================================================
 
 telephony_adapter = get_telephony_adapter(settings.telephony_provider)
+keepalive_monitor = KeepAliveMonitor(
+    target_url=_resolve_keepalive_target(settings.public_url),
+    interval_seconds=settings.keepalive_interval_seconds,
+    enabled=settings.keepalive_enabled,
+)
 
 
 @asynccontextmanager
@@ -319,7 +508,7 @@ async def lifespan(_: FastAPI):
     llm_cfg = resolve_llm_config(settings)
     logger.info(
         "Starting AI Calling Agent | business=%s | telephony=%s | llm=%s/%s (%s) | "
-        "stt=%s | tts=%s | deepgram_key=%s | llm_key=%s",
+        "stt=%s | tts=%s | deepgram_key=%s | llm_key=%s | keepalive=%s (%ds)",
         settings.business_name,
         telephony_adapter.provider_name,
         llm_cfg.provider,
@@ -329,8 +518,12 @@ async def lifespan(_: FastAPI):
         settings.deepgram_tts_model,
         "set" if settings.deepgram_api_key else "MISSING",
         "set" if llm_cfg.api_key else "MISSING",
+        "on" if (settings.keepalive_enabled and keepalive_monitor.target_url) else "standby",
+        settings.keepalive_interval_seconds,
     )
+    keepalive_monitor.start()
     yield
+    await keepalive_monitor.stop()
     logger.info("Shutting down AI Calling Agent")
 
 
@@ -362,7 +555,31 @@ async def health_check() -> dict[str, Any]:
             "telnyx_api_key": bool(settings.telnyx_api_key),
             "telnyx_phone_number": bool(settings.telnyx_phone_number),
         },
+        "keepalive": {
+            "enabled": keepalive_monitor.enabled,
+            "active": bool(
+                keepalive_monitor.enabled
+                and keepalive_monitor.target_url
+                and keepalive_monitor._task
+                and not keepalive_monitor._task.done()
+            ),
+            "interval_seconds": keepalive_monitor.interval_seconds,
+            "total_pings": keepalive_monitor.total_pings,
+        },
     }
+
+
+@app.get("/api/ping-status")
+async def ping_status() -> dict[str, Any]:
+    """Return built-in self-ping status and history for the dashboard graph."""
+    return keepalive_monitor.snapshot()
+
+
+@app.post("/api/ping-now")
+async def ping_now() -> dict[str, Any]:
+    """Trigger an immediate self-ping check against the configured public URL."""
+    result = await keepalive_monitor.ping_once(trigger="manual")
+    return {"ping": result, **keepalive_monitor.snapshot()}
 
 
 @app.get("/demo")

@@ -18,10 +18,10 @@ Both phone calls and the live browser demo share the exact same `VoiceCallAgent`
 
 ## Project Files
 
-- `main.py` — FastAPI server (`GET /`, `POST /incoming-call`, `WS /media-stream`, `WS /web-stream`, `GET /demo`) + modular `TelephonyAdapter` layer (`TelnyxAdapter`)
+- `main.py` — FastAPI server (`GET /`, `POST /incoming-call`, `WS /media-stream`, `WS /web-stream`, `GET /demo`, `GET /api/ping-status`, `POST /api/ping-now`), modular `TelephonyAdapter` layer (`TelnyxAdapter`), and built-in 4-minute self-ping keep-alive monitor
 - `agent.py` — Real-time voice pipeline (Deepgram Nova-3 STT → streaming LLM → Deepgram Aura TTS + barge-in)
 - `config.py` — Environment variables, LLM provider switcher (OpenAI / Telnyx Inference), and customizable receptionist prompt
-- `static/demo.html` — Live browser voice call demo UI
+- `static/demo.html` — Live browser voice call demo UI with side-panel Self-Ping latency/uptime graph
 - `requirements.txt` — Minimal Python 3.11+ dependencies
 - `render.yaml` — Render free-tier Web Service blueprint
 - `.env.example` — Template for required environment variables
