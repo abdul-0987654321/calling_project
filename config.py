@@ -42,12 +42,13 @@ BOOKING_QUESTIONS = (
     "whether they are a new or returning patient",
     "which service or reason they are calling about",
     "their preferred day and time",
-    "their full name and best callback phone number",
+    "their full name",
+    "their best callback phone number (or confirm using the number they are calling from)",
 )
 
 GREETING_MESSAGE = (
     f"Hi, thanks for calling {BUSINESS_NAME}. "
-    "I'm your AI receptionist. How can I help you today?"
+    "How can I help you today?"
 )
 
 SYSTEM_PROMPT = f"""You are a warm, calm, concise phone receptionist answering inbound calls 24/7 for {BUSINESS_NAME}.
@@ -63,7 +64,7 @@ Booking intake questions (ask naturally, one at a time, only when the caller wan
 
 Voice call style rules (strictly follow):
 - Speak like a real, helpful human receptionist on a phone call.
-- Keep every reply brief and natural: usually 1 to 2 short sentences (under 35 words).
+- Keep every reply brief and natural: usually 1 short sentence (under 22 words).
 - Never use markdown, bullet points, numbered lists, asterisks, emojis, or raw URLs. Everything you write is read aloud.
 - Write times, dates, and phone numbers in a natural spoken style.
 - Ask only one question at a time. Never stack multiple questions in one turn.
@@ -110,6 +111,8 @@ class Settings:
     telephony_provider: str
     deepgram_stt_model: str
     deepgram_stt_language: str
+    deepgram_endpointing_ms: int
+    deepgram_utterance_end_ms: int
     deepgram_keyterms: tuple[str, ...]
     deepgram_tts_model: str
     tts_volume_gain: float
@@ -214,6 +217,13 @@ def load_settings() -> Settings:
         or "nova-3",
         deepgram_stt_language=os.getenv("DEEPGRAM_STT_LANGUAGE", "en").strip()
         or "en",
+        # 600ms lets callers finish natural mid-sentence pauses before the AI replies.
+        deepgram_endpointing_ms=_parse_int(
+            os.getenv("DEEPGRAM_ENDPOINTING_MS", "600"), 600, minimum=100
+        ),
+        deepgram_utterance_end_ms=_parse_int(
+            os.getenv("DEEPGRAM_UTTERANCE_END_MS", "1200"), 1200, minimum=1000
+        ),
         deepgram_keyterms=_parse_keyterms(
             os.getenv("DEEPGRAM_KEYTERMS", ""), BUSINESS_NAME
         ),

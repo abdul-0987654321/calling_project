@@ -172,10 +172,18 @@ class VoiceCallAgent:
         self._last_audio_sent_at = 0.0
         self._turn_count = 0
 
+        system_content = app_settings.system_prompt
+        caller_from = self.caller_info.get("from") or self.caller_info.get("caller")
+        if caller_from:
+            system_content = (
+                f"{system_content}\nCurrent caller phone number (Caller ID): {caller_from}. "
+                "If they say 'this same number', use it without asking again."
+            )
+
         self._transcript_buffer: list[str] = []
         self._transcript_log: list[dict[str, str]] = []
         self._history: list[dict[str, str]] = [
-            {"role": "system", "content": app_settings.system_prompt}
+            {"role": "system", "content": system_content}
         ]
 
         # Response / barge-in state
@@ -331,8 +339,8 @@ class VoiceCallAgent:
             ("interim_results", "true"),
             ("punctuate", "true"),
             ("smart_format", "true"),
-            ("endpointing", "250"),
-            ("utterance_end_ms", "1000"),
+            ("endpointing", str(self.settings.deepgram_endpointing_ms)),
+            ("utterance_end_ms", str(self.settings.deepgram_utterance_end_ms)),
             ("vad_events", "true"),
         ]
         # Deepgram Nova-3 accepts repeated keyterm= parameters (never comma-separated).
