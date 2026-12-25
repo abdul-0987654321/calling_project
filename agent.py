@@ -146,14 +146,17 @@ class VoiceCallAgent:
         app_settings: Settings,
         caller_info: dict[str, Any] | None = None,
         on_call_complete: Callable[[dict[str, Any]], None] | None = None,
+        llm_client: AsyncOpenAI | None = None,
+        llm_config: LLMConfig | None = None,
     ) -> None:
         self.transport = transport
         self.settings = app_settings
         self.caller_info = caller_info or {}
         self._on_call_complete = on_call_complete
 
-        self._llm_client: AsyncOpenAI | None = None
-        self._llm_config: LLMConfig | None = None
+        self._llm_client: AsyncOpenAI | None = llm_client
+        self._llm_config: LLMConfig | None = llm_config
+        self._owns_llm_client = llm_client is None
 
         self._stt_ws: ClientConnection | None = None
         self._tts_ws: ClientConnection | None = None
@@ -247,12 +250,14 @@ class VoiceCallAgent:
             await self.transport.emit_event("error", {"message": err})
             raise RuntimeError(err)
 
-        try:
-            self._llm_client, self._llm_config = build_llm_client(self.settings)
-        except Exception as exc:
-            self._log(logging.ERROR, "LLM configuration error: %s", exc)
-            await self.transport.emit_event("error", {"message": str(exc)})
-            raise
+        if self._llm_client is None or self._llm_config is None:
+            try:
+                self._llm_client, self._llm_config = build_llm_client(self.settings)
+                self._owns_llm_client = True
+            except Exception as exc:
+                self._log(logging.ERROR, "LLM configuration error: %s", exc)
+                await self.transport.emit_event("error", {"message": str(exc)})
+                raise
 
         self._log(
             logging.INFO,
@@ -288,6 +293,26 @@ class VoiceCallAgent:
 
         if self.settings.greeting_message.strip():
             await self._start_greeting(self.settings.greeting_message.strip())
+
+        # Warm the LLM TCP/TLS connection during the greeting so Turn 1 stays ~1s instead of ~6s.
+        self._tasks.append(asyncio.create_task(self._warm_llm_connection(), name="llm-warmup"))
+
+    async def _warm_llm_connection(self) -> None:
+        if self._closed or self._llm_client is None or self._llm_config is None:
+            return
+        started = time.monotonic()
+        try:
+            await self._llm_client.chat.completions.create(
+                model=self._llm_config.model,
+                messages=[{"role": "user", "content": "hi"}],
+                max_tokens=1,
+                temperature=0.0,
+            )
+            self._log(logging.INFO, "LLM connection warmed in %.2fs", time.monotonic() - started)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            self._log(logging.DEBUG, "LLM warmup skipped: %s", exc)
 
     # -------------------------------------------------------------------------
     # Deepgram Connections
@@ -886,10 +911,11 @@ class VoiceCallAgent:
             self._tts_ws = None
 
         if self._llm_client is not None:
-            try:
-                await self._llm_client.close()
-            except Exception:
-                pass
+            if self._owns_llm_client:
+                try:
+                    await self._llm_client.close()
+                except Exception:
+                    pass
             self._llm_client = None
 
         try:

@@ -22,8 +22,10 @@ import httpx
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse
 
+from openai import AsyncOpenAI
+
 from agent import AudioFormat, CallTransport, VoiceCallAgent
-from config import GITHUB_REPO_URL, resolve_llm_config, settings
+from config import GITHUB_REPO_URL, LLMConfig, build_llm_client, resolve_llm_config, settings
 
 # =============================================================================
 # Logging Setup
@@ -358,6 +360,8 @@ class TelephonyAdapter(ABC):
         self,
         websocket: WebSocket,
         on_call_complete: Callable[[dict[str, Any]], None] | None = None,
+        llm_client: AsyncOpenAI | None = None,
+        llm_config: LLMConfig | None = None,
     ) -> None:
         """Run the provider's WebSocket media stream loop connected to VoiceCallAgent."""
 
@@ -509,6 +513,8 @@ class TelnyxAdapter(TelephonyAdapter):
         self,
         websocket: WebSocket,
         on_call_complete: Callable[[dict[str, Any]], None] | None = None,
+        llm_client: AsyncOpenAI | None = None,
+        llm_config: LLMConfig | None = None,
     ) -> None:
         await websocket.accept()
         agent: VoiceCallAgent | None = None
@@ -575,6 +581,8 @@ class TelnyxAdapter(TelephonyAdapter):
                         app_settings=settings,
                         caller_info=caller_info,
                         on_call_complete=on_call_complete,
+                        llm_client=llm_client,
+                        llm_config=llm_config,
                     )
                     await agent.start()
 
@@ -722,11 +730,19 @@ keepalive_monitor = KeepAliveMonitor(
     interval_seconds=settings.keepalive_interval_seconds,
     enabled=settings.keepalive_enabled,
 )
+shared_llm_client: AsyncOpenAI | None = None
+shared_llm_config: LLMConfig | None = None
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global shared_llm_client, shared_llm_config
     llm_cfg = resolve_llm_config(settings)
+    if llm_cfg.api_key:
+        try:
+            shared_llm_client, shared_llm_config = build_llm_client(settings)
+        except Exception as exc:
+            logger.warning("Could not initialize shared LLM client at startup: %s", exc)
     logger.info(
         "Starting AI Calling Agent | business=%s | telephony=%s | llm=%s/%s (%s) | "
         "stt=%s | tts=%s | deepgram_key=%s | llm_key=%s | keepalive=%s (%ds)",
@@ -745,6 +761,13 @@ async def lifespan(_: FastAPI):
     keepalive_monitor.start()
     yield
     await keepalive_monitor.stop()
+    if shared_llm_client is not None:
+        try:
+            await shared_llm_client.close()
+        except Exception:
+            pass
+        shared_llm_client = None
+        shared_llm_config = None
     logger.info("Shutting down AI Calling Agent")
 
 
@@ -861,6 +884,12 @@ async def dashboard_page() -> FileResponse:
     )
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    """Silence browser favicon 404 log noise."""
+    return Response(status_code=204)
+
+
 @app.get("/demo")
 async def demo_page() -> FileResponse:
     """Serve the live browser voice demo UI."""
@@ -911,7 +940,10 @@ async def incoming_call(request: Request) -> Response:
 async def media_stream(websocket: WebSocket) -> None:
     """Bidirectional telephony media WebSocket endpoint."""
     await telephony_adapter.handle_media_stream(
-        websocket, on_call_complete=call_history_store.add
+        websocket,
+        on_call_complete=call_history_store.add,
+        llm_client=shared_llm_client,
+        llm_config=shared_llm_config,
     )
 
 
@@ -925,6 +957,8 @@ async def web_stream(websocket: WebSocket) -> None:
         transport=transport,
         app_settings=settings,
         on_call_complete=call_history_store.add,
+        llm_client=shared_llm_client,
+        llm_config=shared_llm_config,
     )
     disconnect_reason = "ended_by_user"
 
