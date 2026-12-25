@@ -976,9 +976,14 @@
         <h1 id="businessName">AI Receptionist Live Demo</h1>
         <p>Real-time voice pipeline &middot; Deepgram Nova-3 &rarr; LLM &rarr; Deepgram Aura</p>
       </div>
-      <div class="status-pill" id="statusPill" data-state="idle">
-        <span class="status-dot"></span>
-        <span id="statusText">Ready</span>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div class="status-pill" id="statusPill" data-state="idle">
+          <span class="status-dot"></span>
+          <span id="statusText">Ready</span>
+        </div>
+        <a href="/dashboard" class="status-pill" style="text-decoration:none;color:var(--blue);border-color:rgba(56,189,248,0.3);background:var(--blue-soft);">
+          Call Dashboard &rarr;
+        </a>
       </div>
     </header>
 

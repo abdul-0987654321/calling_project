@@ -19,7 +19,7 @@ from xml.sax.saxutils import quoteattr
 
 import httpx
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from agent import AudioFormat, CallTransport, VoiceCallAgent
 from config import GITHUB_REPO_URL, resolve_llm_config, settings
@@ -37,6 +37,7 @@ logger = logging.getLogger("calling_agent")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEMO_HTML_PATH = STATIC_DIR / "demo.html"
+DASHBOARD_HTML_PATH = STATIC_DIR / "dashboard.html"
 
 TELNYX_AUDIO_FORMAT = AudioFormat(encoding="mulaw", sample_rate=8000, channels=1)
 BROWSER_INPUT_FORMAT = AudioFormat(encoding="linear16", sample_rate=16000, channels=1)
@@ -91,6 +92,13 @@ class CallHistoryStore:
     def list_newest_first(self) -> list[dict[str, Any]]:
         with self._lock:
             return list(reversed(self._calls))
+
+    def get_by_id(self, call_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            for call in self._calls:
+                if call.get("id") == call_id:
+                    return call
+        return None
 
     def clear(self) -> int:
         with self._lock:
@@ -617,6 +625,7 @@ async def health_check() -> dict[str, Any]:
         "stt_model": settings.deepgram_stt_model,
         "tts_model": settings.deepgram_tts_model,
         "demo_url": "/demo",
+        "dashboard_url": "/dashboard",
         "repo_url": GITHUB_REPO_URL,
         "config_ready": {
             "deepgram_api_key": bool(settings.deepgram_api_key),
@@ -664,6 +673,48 @@ async def clear_calls() -> dict[str, Any]:
     cleared = call_history_store.clear()
     logger.info("Cleared %d call(s) from in-memory call history", cleared)
     return {"cleared": cleared, "calls": [], "total": 0, "storage": "in-memory"}
+
+
+@app.get("/api/calls/{call_id}/transcript")
+async def download_call_transcript(call_id: str) -> Response:
+    """Download a single call's transcript as a clean plain-text file."""
+    call = call_history_store.get_by_id(call_id)
+    if call is None:
+        return PlainTextResponse("Call not found.", status_code=404)
+
+    source_label = "Phone" if call.get("source") == "phone" else "Web Demo"
+    lines = [
+        f"Call ID:  {call.get('id')}",
+        f"Source:   {source_label}",
+        f"Caller:   {call.get('caller')}",
+        f"Started:  {call.get('started_at')}",
+        f"Duration: {call.get('duration_sec', 0)}s",
+        "-" * 48,
+        "",
+    ]
+    transcript = call.get("transcript") or []
+    if not transcript:
+        lines.append("(No transcript messages recorded.)")
+    else:
+        for entry in transcript:
+            speaker = "Caller" if entry.get("role") == "caller" else "AI"
+            lines.append(f"[{entry.get('time', '--:--:--')}] {speaker}: {entry.get('text', '')}")
+
+    safe_id = "".join(ch for ch in call_id if ch.isalnum() or ch in ("-", "_")) or "call"
+    return PlainTextResponse(
+        "\n".join(lines) + "\n",
+        headers={"Content-Disposition": f'attachment; filename="call-{safe_id}.txt"'},
+    )
+
+
+@app.get("/dashboard")
+async def dashboard_page() -> FileResponse:
+    """Serve the dedicated Call History & Transcript Dashboard."""
+    return FileResponse(
+        DASHBOARD_HTML_PATH,
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/demo")

@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Call History Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --bg-elevated: #121722;
+      --bg-panel: rgba(18, 23, 34, 0.88);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #f3f5f8;
+      --text-muted: #98a2b3;
+      --text-dim: #667085;
+      --accent: #10b981;
+      --accent-soft: rgba(16, 185, 129, 0.15);
+      --blue: #38bdf8;
+      --blue-soft: rgba(56, 189, 248, 0.15);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      --radius: 16px;
+      --radius-sm: 10px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(56, 189, 248, 0.09), transparent 40%),
+        radial-gradient(circle at 88% 4%, rgba(16, 185, 129, 0.08), transparent 36%),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      min-height: 100vh;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.32rem;
+      font-weight: 680;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .ping-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      font-size: 0.79rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-dim);
+    }
+    .dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+    .dot.fail { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+
+    .btn {
+      height: 34px;
+      padding: 0 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-size: 0.82rem;
+      font-weight: 560;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.09);
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--accent-soft);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: var(--accent);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.24);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+    }
+
+    /* KPI Stats */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+    }
+
+    .kpi-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+    }
+
+    .kpi-value {
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+    .kpi-value.phone { color: var(--blue); }
+    .kpi-value.web { color: var(--accent); }
+
+    .kpi-sub {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    /* Filter Toolbar */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .tabs {
+      display: inline-flex;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .tab {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 0.81rem;
+      font-weight: 560;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .tab.active {
+      background: rgba(255, 255, 255, 0.10);
+      color: var(--text);
+    }
+
+    .search-box {
+      flex: 1;
+      max-width: 340px;
+      min-width: 210px;
+      position: relative;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text);
+      font-size: 0.84rem;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .search-input:focus {
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .search-input::placeholder {
+      color: var(--text-dim);
+    }
+
+    /* Master-Detail Workspace */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 16px;
+      min-height: 460px;
+    }
+
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .panel-head h2 {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .panel-count {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .calls-list {
+      flex: 1;
+      overflow-y: auto;
+      max-height: 580px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .call-card {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 13px;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-family: inherit;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .call-card:hover {
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .call-card.selected {
+      background: rgba(56, 189, 248, 0.09);
+      border-color: rgba(56, 189, 248, 0.42);
+    }
+
+    .call-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .call-caller-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .badge {
+      font-size: 0.67rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .badge.phone {
+      color: var(--blue);
+      background: var(--blue-soft);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .badge.web {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    .caller-name {
+      font-size: 0.89rem;
+      font-weight: 620;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .call-duration {
+      font-size: 0.77rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .call-preview {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .call-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.73rem;
+      color: var(--text-dim);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Transcript Detail Pane */
+    .detail-body {
+      flex: 1;
+      padding: 18px 20px;
+      overflow-y: auto;
+      max-height: 580px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .detail-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .detail-meta-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(8, 11, 17, 0.5);
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .detail-meta-strip strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      max-width: 86%;
+      border: 1px solid var(--border);
+      font-size: 0.9rem;
+      line-height: 1.48;
+    }
+    .msg-row.caller {
+      align-self: flex-end;
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.28);
+      border-bottom-right-radius: 4px;
+    }
+    .msg-row.ai {
+      align-self: flex-start;
+      background: rgba(255, 255, 255, 0.045);
+      border-color: var(--border-strong);
+      border-bottom-left-radius: 4px;
+    }
+
+    .msg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.7rem;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .msg-row.caller .msg-head { color: var(--accent); }
+    .msg-row.ai .msg-head { color: var(--blue); }
+
+    .msg-time {
+      color: var(--text-dim);
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .empty {
+      margin: auto;
+      text-align: center;
+      max-width: 320px;
+      padding: 30px 14px;
+      color: var(--text-dim);
+      font-size: 0.88rem;
+      line-height: 1.55;
+    }
+
+    footer {
+      text-align: center;
+      padding: 2px 0;
+      font-size: 0.78rem;
+      color: var(--text-dim);
+    }
+    footer a {
+      color: var(--text-muted);
+      text-decoration: none;
+    }
+    footer a:hover {
+      color: var(--text);
+      text-decoration: underline;
+    }
+
+    @media (max-width: 1020px) {
+      .kpi-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+      .calls-list {
+        max-height: 320px;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .app { padding: 16px 12px; }
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .msg-row { max-width: 94%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <h1>Call History Dashboard</h1>
+        <p id="subtitle">Live inbound call counts &amp; transcripts &middot; In-memory (latest 50 calls, clears on server restart)</p>
+      </div>
+      <div class="header-right">
+        <div class="ping-pill" id="pingPill" title="Self-Ping Monitor status">
+          <span class="dot" id="pingDot"></span>
+          <span id="pingSummary">Server checking…</span>
+        </div>
+        <a class="btn btn-primary" href="/demo">Live Demo Call</a>
+        <button class="btn" id="refreshBtn" type="button">Refresh</button>
+        <button class="btn" id="exportJsonBtn" type="button" disabled>Export JSON</button>
+        <button class="btn btn-danger" id="clearAllBtn" type="button" disabled>Clear All</button>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="Call statistics">
+      <div class="kpi-card">
+        <span class="kpi-label">Total Calls</span>
+        <span class="kpi-value" id="kpiTotal">0</span>
+        <span class="kpi-sub">All recorded calls</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Phone Calls</span>
+        <span class="kpi-value phone" id="kpiPhone">0</span>
+        <span class="kpi-sub">Telnyx inbound</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Web Demo Calls</span>
+        <span class="kpi-value web" id="kpiWeb">0</span>
+        <span class="kpi-sub">Browser /demo</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Total Talk Time</span>
+        <span class="kpi-value" id="kpiDuration">0s</span>
+        <span class="kpi-sub" id="kpiAvg">Avg 0s / call</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Transcript Turns</span>
+        <span class="kpi-value" id="kpiMessages">0</span>
+        <span class="kpi-sub">Caller + AI lines</span>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <div class="tabs" role="tablist" aria-label="Filter calls by source">
+        <button class="tab active" data-filter="all" type="button">All Calls</button>
+        <button class="tab" data-filter="phone" type="button">Phone Only</button>
+        <button class="tab" data-filter="web" type="button">Web Demo</button>
+      </div>
+      <div class="search-box">
+        <input class="search-input" id="searchInput" type="search" placeholder="Search caller, ID, or transcript…" aria-label="Search calls" />
+      </div>
+    </div>
+
+    <main class="workspace">
+      <section class="panel" aria-label="Recent calls list">
+        <div class="panel-head">
+          <h2>Recent Calls</h2>
+          <span class="panel-count" id="listCount">0 shown</span>
+        </div>
+        <div class="calls-list" id="callsList">
+          <div class="empty">No calls recorded yet. Completed Telnyx phone calls and browser demo calls appear here automatically.</div>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Selected call transcript">
+        <div class="panel-head">
+          <h2 id="detailTitle">Call Transcript</h2>
+          <div class="detail-actions">
+            <button class="btn" id="copyBtn" type="button" disabled>Copy Transcript</button>
+            <a class="btn" id="downloadBtn" href="#" hidden>Download .txt</a>
+          </div>
+        </div>
+        <div class="detail-meta-strip" id="detailMeta" hidden></div>
+        <div class="detail-body" id="detailBody">
+          <div class="empty">Select any call on the left to inspect or export its full Caller vs AI transcript.</div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      Open-source on
+      <a href="https://github.com/abdul-0987654321/calling_project" target="_blank" rel="noopener noreferrer">
+        GitHub &mdash; abdul-0987654321/calling_project
+      </a>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const kpiTotal = document.getElementById("kpiTotal");
+      const kpiPhone = document.getElementById("kpiPhone");
+      const kpiWeb = document.getElementById("kpiWeb");
+      const kpiDuration = document.getElementById("kpiDuration");
+      const kpiAvg = document.getElementById("kpiAvg");
+      const kpiMessages = document.getElementById("kpiMessages");
+
+      const pingDot = document.getElementById("pingDot");
+      const pingSummary = document.getElementById("pingSummary");
+
+      const refreshBtn = document.getElementById("refreshBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const clearAllBtn = document.getElementById("clearAllBtn");
+      const searchInput = document.getElementById("searchInput");
+      const tabs = Array.from(document.querySelectorAll(".tab"));
+
+      const listCount = document.getElementById("listCount");
+      const callsList = document.getElementById("callsList");
+      const detailTitle = document.getElementById("detailTitle");
+      const detailMeta = document.getElementById("detailMeta");
+      const detailBody = document.getElementById("detailBody");
+      const copyBtn = document.getElementById("copyBtn");
+      const downloadBtn = document.getElementById("downloadBtn");
+
+      let allCalls = [];
+      let activeFilter = "all";
+      let searchQuery = "";
+      let selectedCallId = null;
+
+      function formatDuration(seconds) {
+        const total = Math.max(0, Math.round(Number(seconds) || 0));
+        if (total < 60) return `${total}s`;
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+      }
+
+      function formatDateTime(iso) {
+        if (!iso) return "--";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return "--";
+        return d.toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+      }
+
+      function getFilteredCalls() {
+        const q = searchQuery.trim().toLowerCase();
+        return allCalls.filter((call) => {
+          if (activeFilter !== "all" && call.source !== activeFilter) return false;
+          if (!q) return true;
+          if ((call.caller || "").toLowerCase().includes(q)) return true;
+          if ((call.id || "").toLowerCase().includes(q)) return true;
+          return (call.transcript || []).some((entry) =>
+            (entry.text || "").toLowerCase().includes(q)
+          );
+        });
+      }
+
+      function buildPlainTranscript(call) {
+        const lines = [
+          `Call ID: ${call.id}`,
+          `Source: ${call.source === "phone" ? "Phone" : "Web Demo"}`,
+          `Caller: ${call.caller}`,
+          `Started: ${call.started_at}`,
+          `Duration: ${formatDuration(call.duration_sec)}`,
+          "----------------------------------------",
+          "",
+        ];
+        const transcript = call.transcript || [];
+        if (transcript.length === 0) {
+          lines.push("(No transcript messages recorded.)");
+        } else {
+          transcript.forEach((entry) => {
+            const speaker = entry.role === "caller" ? "Caller" : "AI";
+            lines.push(`[${entry.time || "--:--:--"}] ${speaker}: ${entry.text}`);
+          });
+        }
+        return lines.join("\n");
+      }
+
+      function renderStats() {
+        const total = allCalls.length;
+        const phone = allCalls.filter((c) => c.source === "phone").length;
+        const web = allCalls.filter((c) => c.source === "web").length;
+        const totalSec = allCalls.reduce((sum, c) => sum + (Number(c.duration_sec) || 0), 0);
+        const totalMsgs = allCalls.reduce((sum, c) => sum + ((c.transcript || []).length), 0);
+
+        kpiTotal.textContent = String(total);
+        kpiPhone.textContent = String(phone);
+        kpiWeb.textContent = String(web);
+        kpiDuration.textContent = formatDuration(totalSec);
+        kpiAvg.textContent = `Avg ${formatDuration(total > 0 ? totalSec / total : 0)} / call`;
+        kpiMessages.textContent = String(totalMsgs);
+
+        exportJsonBtn.disabled = total === 0;
+        clearAllBtn.disabled = total === 0;
+      }
+
+      function renderDetail(call) {
+        while (detailBody.firstChild) detailBody.removeChild(detailBody.firstChild);
+        while (detailMeta.firstChild) detailMeta.removeChild(detailMeta.firstChild);
+
+        if (!call) {
+          detailTitle.textContent = "Call Transcript";
+          detailMeta.hidden = true;
+          copyBtn.disabled = true;
+          downloadBtn.hidden = true;
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent =
+            "Select any call on the left to inspect or export its full Caller vs AI transcript.";
+          detailBody.appendChild(empty);
+          return;
+        }
+
+        const isPhone = call.source === "phone";
+        detailTitle.textContent = `${call.caller || (isPhone ? "Unknown Caller" : "Browser Demo")}`;
+        copyBtn.disabled = false;
+        downloadBtn.hidden = false;
+        downloadBtn.href = `/api/calls/${encodeURIComponent(call.id)}/transcript`;
+        downloadBtn.setAttribute("download", `call-${call.id}.txt`);
+
+        detailMeta.hidden = false;
+        const parts = [
+          ["ID", call.id],
+          ["Source", isPhone ? "Phone (Telnyx)" : "Web Demo"],
+          ["Time", formatDateTime(call.started_at)],
+          ["Duration", formatDuration(call.duration_sec)],
+          ["Lines", String((call.transcript || []).length)],
+        ];
+        parts.forEach(([label, val]) => {
+          const span = document.createElement("span");
+          span.textContent = `${label}: `;
+          const strong = document.createElement("strong");
+          strong.textContent = val;
+          span.appendChild(strong);
+          detailMeta.appendChild(span);
+        });
+
+        const transcript = call.transcript || [];
+        if (transcript.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No transcript messages were recorded for this call.";
+          detailBody.appendChild(empty);
+          return;
+        }
+
+        transcript.forEach((entry) => {
+          const role = entry.role === "caller" ? "caller" : "ai";
+          const row = document.createElement("div");
+          row.className = `msg-row ${role}`;
+
+          const head = document.createElement("div");
+          head.className = "msg-head";
+          const speaker = document.createElement("span");
+          speaker.textContent = role === "caller" ? "Caller" : "AI Receptionist";
+          const time = document.createElement("span");
+          time.className = "msg-time";
+          time.textContent = entry.time || "--:--:--";
+          head.appendChild(speaker);
+          head.appendChild(time);
+
+          const text = document.createElement("div");
+          text.textContent = entry.text || "";
+
+          row.appendChild(head);
+          row.appendChild(text);
+          detailBody.appendChild(row);
+        });
+      }
+
+      function renderList() {
+        const filtered = getFilteredCalls();
+        listCount.textContent = `${filtered.length} shown`;
+
+        while (callsList.firstChild) callsList.removeChild(callsList.firstChild);
+
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent =
+            allCalls.length === 0
+              ? "No calls recorded yet. Completed Telnyx phone calls and browser demo calls appear here automatically."
+              : "No calls match your current filter or search.";
+          callsList.appendChild(empty);
+          selectedCallId = null;
+          renderDetail(null);
+          return;
+        }
+
+        // Keep selection valid or auto-select the newest visible call.
+        if (!filtered.some((c) => c.id === selectedCallId)) {
+          selectedCallId = filtered[0].id;
+        }
+
+        filtered.forEach((call) => {
+          const isPhone = call.source === "phone";
+          const isSelected = call.id === selectedCallId;
+
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = `call-card${isSelected ? " selected" : ""}`;
+
+          const top = document.createElement("div");
+          top.className = "call-card-top";
+
+          const left = document.createElement("div");
+          left.className = "call-caller-group";
+
+          const badge = document.createElement("span");
+          badge.className = `badge ${isPhone ? "phone" : "web"}`;
+          badge.textContent = isPhone ? "Phone" : "Web";
+
+          const caller = document.createElement("span");
+          caller.className = "caller-name";
+          caller.textContent = call.caller || (isPhone ? "Unknown Caller" : "Browser Demo");
+
+          left.appendChild(badge);
+          left.appendChild(caller);
+
+          const dur = document.createElement("span");
+          dur.className = "call-duration";
+          dur.textContent = formatDuration(call.duration_sec);
+
+          top.appendChild(left);
+          top.appendChild(dur);
+
+          const preview = document.createElement("div");
+          preview.className = "call-preview";
+          const firstCaller = (call.transcript || []).find((m) => m.role === "caller");
+          const firstAny = (call.transcript || [])[0];
+          preview.textContent = firstCaller
+            ? firstCaller.text
+            : firstAny
+            ? firstAny.text
+            : "No speech recorded";
+
+          const foot = document.createElement("div");
+          foot.className = "call-card-foot";
+          const time = document.createElement("span");
+          time.textContent = formatDateTime(call.started_at);
+          const count = (call.transcript || []).length;
+          const msgs = document.createElement("span");
+          msgs.textContent = `${count} ${count === 1 ? "line" : "lines"}`;
+          foot.appendChild(time);
+          foot.appendChild(msgs);
+
+          card.appendChild(top);
+          card.appendChild(preview);
+          card.appendChild(foot);
+
+          card.addEventListener("click", () => {
+            selectedCallId = call.id;
+            renderList();
+          });
+
+          callsList.appendChild(card);
+        });
+
+        const selected = filtered.find((c) => c.id === selectedCallId) || null;
+        renderDetail(selected);
+      }
+
+      async function fetchCalls() {
+        try {
+          const res = await fetch("/api/calls", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          allCalls = Array.isArray(data.calls) ? data.calls : [];
+          renderStats();
+          renderList();
+        } catch (_) {
+          // Preserve current view on transient fetch failure.
+        }
+      }
+
+      async function fetchPing() {
+        try {
+          const res = await fetch("/api/ping-status", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.last_ping) {
+            pingDot.className = `dot ${data.last_ping.ok ? "ok" : "fail"}`;
+            const pct = data.uptime_pct !== null && data.uptime_pct !== undefined ? `${data.uptime_pct}%` : "—";
+            pingSummary.textContent = `Ping ${pct} · ${data.last_ping.latency_ms}ms`;
+          } else {
+            pingDot.className = "dot";
+            pingSummary.textContent = data.active ? "Self-ping waiting" : "Server live";
+          }
+        } catch (_) {
+          pingDot.className = "dot fail";
+          pingSummary.textContent = "Status unavailable";
+        }
+      }
+
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          activeFilter = tab.dataset.filter || "all";
+          tabs.forEach((t) => t.classList.toggle("active", t === tab));
+          renderList();
+        });
+      });
+
+      searchInput.addEventListener("input", () => {
+        searchQuery = searchInput.value;
+        renderList();
+      });
+
+      refreshBtn.addEventListener("click", async () => {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = "Refreshing…";
+        try {
+          await Promise.all([fetchCalls(), fetchPing()]);
+        } finally {
+          refreshBtn.disabled = false;
+          refreshBtn.textContent = "Refresh";
+        }
+      });
+
+      copyBtn.addEventListener("click", async () => {
+        const call = allCalls.find((c) => c.id === selectedCallId);
+        if (!call) return;
+        const text = buildPlainTranscript(call);
+        const orig = copyBtn.textContent;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          copyBtn.textContent = "Copied!";
+        } catch (_) {
+          copyBtn.textContent = "Copy failed";
+        }
+        setTimeout(() => { copyBtn.textContent = orig; }, 1600);
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (allCalls.length === 0) return;
+        const blob = new Blob([JSON.stringify({ calls: allCalls, exported_at: new Date().toISOString() }, null, 2)], {
+          type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `call-history-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      });
+
+      clearAllBtn.addEventListener("click", async () => {
+        if (allCalls.length === 0) return;
+        if (!window.confirm("Clear all in-memory call history?")) return;
+        clearAllBtn.disabled = true;
+        try {
+          const res = await fetch("/api/calls", { method: "DELETE" });
+          if (res.ok) {
+            allCalls = [];
+            selectedCallId = null;
+            renderStats();
+            renderList();
+          }
+        } catch (_) {
+          clearAllBtn.disabled = false;
+        }
+      });
+
+      fetchCalls();
+      fetchPing();
+      setInterval(() => {
+        fetchCalls();
+        fetchPing();
+      }, 10000);
+    })();
+  </script>
+</body>
+</html>
